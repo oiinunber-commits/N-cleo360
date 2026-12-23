@@ -14,6 +14,7 @@ import type { ApplicationRecord, WindowStatus } from '../lib/spraying';
 import {
   DROPLET_CLASS_META,
   degreesToCardinal,
+  readClimateOrigin,
   formatBrl,
   formatDateTimeBr,
   formatPtNumber,
@@ -322,10 +323,13 @@ export function LogbookSection({
                     ) : null}
                   </p>
                   <p className="font-mono text-xs text-zinc-400 tabular-nums">
-                    Vento {formatPtNumber(rec.windKmh)} km/h ({degreesToCardinal(rec.windDirDeg)}) · UR {rec.humidityPct}% · {formatPtNumber(rec.tempC)}°C · ΔT {formatPtNumber(rec.deltaT)}°C · Chuva {rec.rainProbPct}%
+                    Vento {formatPtNumber(rec.windKmh)} km/h{readClimateOrigin(rec).measured ? '' : ` (${degreesToCardinal(rec.windDirDeg)})`} · UR {rec.humidityPct}% · {formatPtNumber(rec.tempC)}°C · ΔT {formatPtNumber(rec.deltaT)}°C{readClimateOrigin(rec).measured ? '' : ` · Chuva ${rec.rainProbPct}%`}
                     {rec.dropletClass ? ` · Gota ${DROPLET_CLASS_META[rec.dropletClass].label}` : ''}
                   </p>
-                  {rec.notes && <p className="text-xs text-zinc-300 italic">{rec.notes}</p>}
+                  <p className="text-xs text-zinc-400">{readClimateOrigin(rec).label}</p>
+                  {readClimateOrigin(rec).notes && (
+                    <p className="text-xs text-zinc-300 italic">{readClimateOrigin(rec).notes}</p>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button

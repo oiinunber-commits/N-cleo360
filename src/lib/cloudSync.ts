@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
   limit,
   onSnapshot,
@@ -11,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  type DocumentReference,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, sanitizeDocId } from './firebase';
 import type {
@@ -84,6 +86,42 @@ function scopeBase(ownerId: string, farmId: string | null): ['users' | 'farms', 
   return farmId ? ['farms', sanitizeDocId(farmId)] : ['users', sanitizeDocId(ownerId)];
 }
 
+/**
+ * O documento já está neste aparelho? Consulta só o cache local, para que a gravação
+ * entre na fila na hora, mesmo sem internet.
+ */
+async function isKnownDoc(ref: DocumentReference): Promise<boolean> {
+  try {
+    return (await getDocFromCache(ref)).exists();
+  } catch {
+    return false;
+  }
+}
+
+/** Cria na nuvem só os itens locais que este aparelho ainda não conhece por lá. */
+export async function seedPersonalData(
+  ownerId: string,
+  data: {
+    fields: FieldPreset[];
+    zones: SensitiveZone[];
+    orders: WorkOrder[];
+    stock: StockItem[];
+  },
+): Promise<void> {
+  const uid = sanitizeDocId(ownerId);
+  const missing = async (col: string, id: string) =>
+    !(await isKnownDoc(doc(db, 'users', uid, col, sanitizeDocId(id))));
+  const send = (task: Promise<void>) => void task.catch(() => {});
+  for (const f of data.fields) if (await missing('fields', f.id)) send(upsertCloudField(ownerId, f));
+  for (const z of data.zones) {
+    if (await missing('sensitiveZones', z.id)) send(upsertCloudSensitiveZone(ownerId, z));
+  }
+  for (const o of data.orders) if (await missing('workOrders', o.id)) send(upsertCloudWorkOrder(ownerId, o));
+  for (const s of data.stock) if (await missing('stockItems', s.id)) send(upsertCloudStockItem(ownerId, s));
+  // Dá tempo de as gravações acima entrarem na fila local antes de ouvir a nuvem
+  await new Promise((resolve) => setTimeout(resolve, 150));
+}
+
 export async function upsertCloudField(
   ownerId: string,
   field: FieldPreset,
@@ -114,8 +152,7 @@ export async function upsertCloudField(
   }
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (await isKnownDoc(ref)) {
       const updatePayload: Record<string, unknown> = { ...payload };
       delete updatePayload.ownerId;
       await updateDoc(ref, updatePayload);
@@ -163,8 +200,7 @@ export async function upsertCloudSensitiveZone(
   };
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (await isKnownDoc(ref)) {
       await updateDoc(ref, {
         name: payload.name,
         kind: payload.kind,
@@ -247,10 +283,10 @@ export async function createCloudApplication(
   }
 
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, payload);
-    }
+    const cached = await getDocFromCache(ref).catch(() => null);
+    if (cached?.exists() && !cached.metadata.hasPendingWrites) return;
+    // Só resolve quando o servidor confirma; sem internet, fica na fila do aparelho
+    await setDoc(ref, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -299,8 +335,7 @@ export async function upsertCloudWorkOrder(
   }
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (await isKnownDoc(ref)) {
       const updatePayload: Record<string, unknown> = { ...payload };
       delete updatePayload.ownerId;
       await updateDoc(ref, updatePayload);
@@ -375,8 +410,7 @@ export async function upsertCloudStockItem(
   }
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (await isKnownDoc(ref)) {
       const updatePayload: Record<string, unknown> = { ...payload };
       delete updatePayload.ownerId;
       await updateDoc(ref, updatePayload);
@@ -665,24 +699,26 @@ export function subscribeScopedCloudData(
   const stockPath = `${rootCol}/${rootId}/stockItems`;
 
   const fieldsQuery = farmId
-    ? query(collection(db, rootCol, rootId, 'fields'), limit(50))
-    : query(collection(db, rootCol, rootId, 'fields'), where('ownerId', '==', ownerId), limit(50));
+    ? query(collection(db, rootCol, rootId, 'fields'), limit(500))
+    : query(collection(db, rootCol, rootId, 'fields'), where('ownerId', '==', ownerId), limit(500));
   const zonesQuery = farmId
-    ? query(collection(db, rootCol, rootId, 'sensitiveZones'), limit(50))
-    : query(collection(db, rootCol, rootId, 'sensitiveZones'), where('ownerId', '==', ownerId), limit(50));
+    ? query(collection(db, rootCol, rootId, 'sensitiveZones'), limit(500))
+    : query(collection(db, rootCol, rootId, 'sensitiveZones'), where('ownerId', '==', ownerId), limit(500));
   const appsQuery = farmId
-    ? query(collection(db, rootCol, rootId, 'applications'), limit(50))
-    : query(collection(db, rootCol, rootId, 'applications'), where('ownerId', '==', ownerId), limit(50));
+    ? query(collection(db, rootCol, rootId, 'applications'))
+    : query(collection(db, rootCol, rootId, 'applications'), where('ownerId', '==', ownerId));
   const ordersQuery = farmId
-    ? query(collection(db, rootCol, rootId, 'workOrders'), limit(50))
-    : query(collection(db, rootCol, rootId, 'workOrders'), where('ownerId', '==', ownerId), limit(50));
+    ? query(collection(db, rootCol, rootId, 'workOrders'), limit(500))
+    : query(collection(db, rootCol, rootId, 'workOrders'), where('ownerId', '==', ownerId), limit(500));
   const stockQuery = farmId
-    ? query(collection(db, rootCol, rootId, 'stockItems'), limit(50))
-    : query(collection(db, rootCol, rootId, 'stockItems'), where('ownerId', '==', ownerId), limit(50));
+    ? query(collection(db, rootCol, rootId, 'stockItems'), limit(500))
+    : query(collection(db, rootCol, rootId, 'stockItems'), where('ownerId', '==', ownerId), limit(500));
 
   const unsubFields = onSnapshot(
     fieldsQuery,
     (snapshot) => {
+      // Cache vazio sem internet não significa que a nuvem está vazia
+      if (snapshot.empty && snapshot.metadata.fromCache) return;
       const list: FieldPreset[] = snapshot.docs.map((d) => {
         const data = d.data();
         return {
@@ -712,6 +748,8 @@ export function subscribeScopedCloudData(
   const unsubZones = onSnapshot(
     zonesQuery,
     (snapshot) => {
+      // Cache vazio sem internet não significa que a nuvem está vazia
+      if (snapshot.empty && snapshot.metadata.fromCache) return;
       const list: SensitiveZone[] = snapshot.docs.map((d) => {
         const data = d.data();
         return {
@@ -738,6 +776,8 @@ export function subscribeScopedCloudData(
   const unsubApps = onSnapshot(
     appsQuery,
     (snapshot) => {
+      // Cache vazio sem internet não significa que a nuvem está vazia
+      if (snapshot.empty && snapshot.metadata.fromCache) return;
       const list: ApplicationRecord[] = snapshot.docs
         .map((d) => {
           const data = d.data();
@@ -788,6 +828,8 @@ export function subscribeScopedCloudData(
     ? onSnapshot(
         ordersQuery,
         (snapshot) => {
+          // Cache vazio sem internet não significa que a nuvem está vazia
+          if (snapshot.empty && snapshot.metadata.fromCache) return;
           const list: WorkOrder[] = snapshot.docs.map((d) => {
             const data = d.data();
             return {
@@ -821,6 +863,8 @@ export function subscribeScopedCloudData(
     ? onSnapshot(
         stockQuery,
         (snapshot) => {
+          // Cache vazio sem internet não significa que a nuvem está vazia
+          if (snapshot.empty && snapshot.metadata.fromCache) return;
           const list: StockItem[] = snapshot.docs.map((d) => {
             const data = d.data();
             return {

@@ -630,6 +630,20 @@ function buildTimeLabels(isoLocal: string, todayDateStr: string): { hourLabel: s
   return { hourLabel: `${hourStr}h`, dayLabel, shortDate };
 }
 
+/** Hora cheia atual em Paragominas (America/Belem), no formato da Open-Meteo. */
+export function currentHourKey(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Belem',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+  return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:00`;
+}
+
 /**
  * Busca previsão horária real na API pública Open-Meteo (sem chave obrigatória).
  * Retorna também a origem do dado (`live` ou `cache`). Se não houver internet nem cache salvo, lança erro explícito.
@@ -637,7 +651,7 @@ function buildTimeLabels(isoLocal: string, todayDateStr: string): { hourLabel: s
 export async function fetchHourlyWeather(
   lat: number,
   lng: number,
-): Promise<{ hours: HourlyWeather[]; weekHours: HourlyWeather[]; source: WeatherSource }> {
+): Promise<{ hours: HourlyWeather[]; weekHours: HourlyWeather[]; source: WeatherSource; fetchedAt: string }> {
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat.toFixed(4))}` +
     `&longitude=${encodeURIComponent(lng.toFixed(4))}` +
@@ -695,15 +709,25 @@ export async function fetchHourlyWeather(
     if (weekHours.length === 0) throw new Error('Nenhuma hora disponível');
     const hours = weekHours.slice(0, 48);
     saveWeatherCache(lat, lng, weekHours);
-    return { hours, weekHours, source: 'live' };
+    return { hours, weekHours, source: 'live', fetchedAt: new Date().toISOString() };
   } catch {
     // Usa somente o último cache real salvo para esta região — nunca inventa previsão falsa
     const cached = loadWeatherCache(lat, lng);
-    if (cached && cached.hours.length > 0) {
-      return { hours: cached.hours.slice(0, 48), weekHours: cached.hours, source: 'cache' };
+    const nowKey = currentHourKey();
+    // Descarta as horas que já passaram: a primeira da lista precisa ser a hora atual
+    const upcoming = (cached?.hours ?? [])
+      .filter((hour) => hour.isoTime >= nowKey)
+      .map((hour) => ({ ...hour, ...buildTimeLabels(hour.isoTime, nowKey.slice(0, 10)) }));
+    if (cached && upcoming[0]?.isoTime === nowKey) {
+      return {
+        hours: upcoming.slice(0, 48),
+        weekHours: upcoming,
+        source: 'cache',
+        fetchedAt: cached.fetchedAt,
+      };
     }
     throw new Error(
-      'Sem conexão e sem previsão salva neste aparelho ainda. Conecte-se à internet uma vez para baixar os dados reais da Open-Meteo.',
+      'Sem conexão e sem previsão salva para agora. Conecte-se à internet ou registre a aplicação com o clima medido no local.',
     );
   } finally {
     window.clearTimeout(timeoutId);
@@ -1072,23 +1096,62 @@ export function buildApplicationsCsv(records: ApplicationRecord[]): string {
     r.operator,
     r.status,
     formatPtNumber(r.windKmh),
-    formatPtNumber(r.gustKmh),
-    degreesToCardinal(r.windDirDeg),
+    readClimateOrigin(r).measured ? '' : formatPtNumber(r.gustKmh),
+    readClimateOrigin(r).measured ? '' : degreesToCardinal(r.windDirDeg),
     r.humidityPct,
     formatPtNumber(r.tempC),
     formatPtNumber(r.deltaT),
-    r.rainProbPct,
+    readClimateOrigin(r).measured ? '' : r.rainProbPct,
     r.nozzle ?? '',
     r.dropletClass ? DROPLET_CLASS_META[r.dropletClass].label : '',
     r.pressureBar !== undefined ? formatPtNumber(r.pressureBar) : '',
     r.speedKmh !== undefined ? formatPtNumber(r.speedKmh) : '',
     r.costPerHa !== undefined ? formatPtNumber(r.costPerHa, 2) : '',
     r.totalCost !== undefined ? formatPtNumber(r.totalCost, 2) : '',
-    r.source,
-    r.notes,
+    readClimateOrigin(r).label,
+    readClimateOrigin(r).notes,
   ]);
 
   return '\uFEFF' + [header, ...rows].map((line) => line.map(esc).join(';')).join('\r\n');
+}
+
+const CLIMATE_TAG = /^\[((?:Clima medido|Previsão Open-Meteo)[^\]]*)\]\s*/;
+
+/** Etiqueta gravada no início das observações, para a origem do clima acompanhar o registro. */
+export function buildClimateTag(measured: boolean, hourIso: string, fetchedAt: string | null): string {
+  if (measured) return `[Clima medido no local e informado pelo operador às ${formatDateTimeBr(new Date().toISOString())}]`;
+  const [date, time] = hourIso.split('T');
+  const [, month, day] = date.split('-');
+  const downloaded = fetchedAt ? `, baixada em ${formatDateTimeBr(fetchedAt)}` : '';
+  return `[Previsão Open-Meteo para ${day}/${month} às ${time.slice(0, 2)}h${downloaded}]`;
+}
+
+/** Separa a origem do clima das observações escritas pela pessoa. */
+export function readClimateOrigin(record: ApplicationRecord): {
+  measured: boolean;
+  label: string;
+  notes: string;
+} {
+  const match = record.notes.match(CLIMATE_TAG);
+  if (match) {
+    return {
+      measured: match[1].startsWith('Clima medido'),
+      label: match[1],
+      notes: record.notes.slice(match[0].length),
+    };
+  }
+  return {
+    measured: false,
+    label: record.source === 'live' ? 'Previsão Open-Meteo' : 'Previsão salva no aparelho, horário não registrado',
+    notes: record.notes,
+  };
+}
+
+/** Remove etiqueta de clima digitada à mão nas observações. */
+export function stripClimateTag(notes: string): string {
+  let out = notes.trim();
+  while (CLIMATE_TAG.test(out)) out = out.replace(CLIMATE_TAG, '').trim();
+  return out;
 }
 
 /** Calcula distância geodésica aproximada em metros (Haversine). */
@@ -1491,7 +1554,7 @@ export function loadApplications(): ApplicationRecord[] {
 
 export function saveApplications(records: ApplicationRecord[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.applications, JSON.stringify(records.slice(0, 100)));
+    localStorage.setItem(STORAGE_KEYS.applications, JSON.stringify(records));
   } catch {
     // noop
   }
@@ -1510,7 +1573,7 @@ export function loadSensitiveZones(): SensitiveZone[] {
 
 export function saveSensitiveZones(zones: SensitiveZone[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.sensitiveZones, JSON.stringify(zones.slice(0, 50)));
+    localStorage.setItem(STORAGE_KEYS.sensitiveZones, JSON.stringify(zones.slice(0, 500)));
   } catch {
     // noop
   }
@@ -1576,7 +1639,7 @@ export function loadWorkOrders(): WorkOrder[] {
 
 export function saveWorkOrders(orders: WorkOrder[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.workOrders, JSON.stringify(orders.slice(0, 50)));
+    localStorage.setItem(STORAGE_KEYS.workOrders, JSON.stringify(orders.slice(0, 500)));
   } catch {
     // noop
   }
@@ -1595,7 +1658,7 @@ export function loadStockItems(): StockItem[] {
 
 export function saveStockItems(items: StockItem[]): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.stockItems, JSON.stringify(items.slice(0, 50)));
+    localStorage.setItem(STORAGE_KEYS.stockItems, JSON.stringify(items.slice(0, 500)));
   } catch {
     // noop
   }

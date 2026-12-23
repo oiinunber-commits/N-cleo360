@@ -53,7 +53,18 @@ import { TimelineStrip } from './components/TimelineStrip';
 import { WorkOrdersSection } from './components/WorkOrdersSection';
 import type { FarmLink } from './lib/cloudSync';
 import {
+  GUEST_SCOPE,
+  addToOutbox,
+  loadDataScope,
+  mergeWithOutbox,
+  outboxFor,
+  removeFromOutbox,
+  saveDataScope,
+  scopeKey,
+} from './lib/outbox';
+import {
   createCloudApplication,
+  seedPersonalData,
   deductCloudStockQuantity,
   deleteCloudApplication,
   deleteCloudField,
@@ -129,6 +140,10 @@ import {
   loadWorkOrders,
   parseDoseToBaseUnit,
   saveApplications,
+  currentHourKey,
+  DEFAULT_FIELDS,
+  buildClimateTag,
+  stripClimateTag,
   saveFields,
   saveHistory,
   saveParams,
@@ -335,6 +350,9 @@ export default function App() {
   const [logDose, setLogDose] = useState('');
   const [logOperator, setLogOperator] = useState('');
   const [logNotes, setLogNotes] = useState('');
+  const [logWind, setLogWind] = useState('');
+  const [logHumidity, setLogHumidity] = useState('');
+  const [logTemp, setLogTemp] = useState('');
   const [receiptRecord, setReceiptRecord] = useState<ApplicationRecord | null>(null);
 
   // Sincronização em nuvem e fazendas compartilhadas (Firebase Auth + Firestore)
@@ -345,6 +363,7 @@ export default function App() {
   const [activeFarmId, setActiveFarmId] = useState<string | null>(null);
 
   // Avaliação meteorológica
+  const [weatherFetchedAt, setWeatherFetchedAt] = useState<string | null>(null);
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [weekHours, setWeekHours] = useState<HourlyWeather[]>([]);
   const [loading, setLoading] = useState(false);
@@ -426,10 +445,53 @@ export default function App() {
     return () => unsub();
   }, [authReady, activeCloudUid, showToast]);
 
+  // Dados locais atuais, para enviar ao entrar na conta
+  const localDataRef = useRef({ fields, sensitiveZones, applications, workOrders, stockItems });
+  localDataRef.current = { fields, sensitiveZones, applications, workOrders, stockItems };
+
+  /** Tenta enviar as aplicações que a nuvem ainda não confirmou. */
+  const flushOutbox = useCallback(() => {
+    if (!activeCloudUid) return;
+    const scope = scopeKey(activeCloudUid, activeFarmId);
+    for (const record of outboxFor(scope)) {
+      void createCloudApplication(activeCloudUid, record, activeFarmId)
+        .then(() => removeFromOutbox(scope, record.id))
+        .catch(() => {});
+    }
+  }, [activeCloudUid, activeFarmId]);
+
+  useEffect(() => {
+    window.addEventListener('online', flushOutbox);
+    return () => window.removeEventListener('online', flushOutbox);
+  }, [flushOutbox]);
+
   // Sincronização em tempo real (pessoal ou fazenda compartilhada)
   useEffect(() => {
     if (!authReady || !activeCloudUid) return;
-    const unsub = subscribeScopedCloudData(activeCloudUid, activeFarmId, {
+    let cancelled = false;
+    let unsub = () => {};
+    const scope = scopeKey(activeCloudUid, activeFarmId);
+    const previousScope = loadDataScope();
+    const isGuestData = previousScope === GUEST_SCOPE && !activeFarmId;
+    const local = localDataRef.current;
+
+    if (!isGuestData && previousScope !== scope) {
+      // Os dados na tela são de outra conta ou fazenda: não misturar
+      setSensitiveZones([]);
+      setApplications(mergeWithOutbox([], scope));
+      setWorkOrders([]);
+      setStockItems([]);
+      setFields(DEFAULT_FIELDS);
+      setSelectedFieldId(DEFAULT_FIELDS[0].id);
+    } else if (isGuestData) {
+      addToOutbox(scope, local.applications);
+    }
+
+    const start = () => {
+      if (cancelled) return;
+      saveDataScope(scope);
+      flushOutbox();
+      unsub = subscribeScopedCloudData(activeCloudUid, activeFarmId, {
       onFields: (remoteFields) => {
         if (remoteFields.length > 0) {
           setFields(remoteFields);
@@ -442,7 +504,7 @@ export default function App() {
         setSensitiveZones(remoteZones);
       },
       onApplications: (remoteApps) => {
-        setApplications(remoteApps);
+        setApplications(mergeWithOutbox(remoteApps, scope));
       },
       onWorkOrders: (remoteOrders) => {
         setWorkOrders(remoteOrders);
@@ -453,9 +515,27 @@ export default function App() {
       onError: (msg) => {
         showToast(msg);
       },
-    });
-    return () => unsub();
-  }, [authReady, activeCloudUid, activeFarmId, showToast]);
+      });
+    };
+
+    if (!activeFarmId && (isGuestData || previousScope === scope)) {
+      const untouched = JSON.stringify(DEFAULT_FIELDS[0]);
+      void seedPersonalData(activeCloudUid, {
+        fields: local.fields.filter((f) => JSON.stringify(f) !== untouched),
+        zones: local.sensitiveZones,
+        orders: local.workOrders,
+        stock: local.stockItems,
+      })
+        .catch(() => {})
+        .then(start);
+    } else {
+      start();
+    }
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [authReady, activeCloudUid, activeFarmId, flushOutbox, showToast]);
 
   // Persiste dados no localStorage para operação offline instantânea
   useEffect(() => saveFields(fields), [fields]);
@@ -516,7 +596,7 @@ export default function App() {
       setLoading(true);
       setWeatherError(null);
       try {
-        const { hours, weekHours: fetchedWeek, source } = await fetchHourlyWeather(
+        const { hours, weekHours: fetchedWeek, source, fetchedAt } = await fetchHourlyWeather(
           effectiveField.lat,
           effectiveField.lng,
         );
@@ -529,6 +609,7 @@ export default function App() {
         );
         setResult(evaluated);
         setWeekHours(fetchedWeek);
+        setWeatherFetchedAt(fetchedAt);
 
         setFields((prev) =>
           prev.map((item) =>
@@ -578,6 +659,22 @@ export default function App() {
     initializedRef.current = true;
     void handleEvaluate(undefined, undefined, undefined, false);
   }, [handleEvaluate]);
+
+  // Troca a previsão quando a hora vira ou quando o app volta para a tela
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState !== 'visible' || loading) return;
+      if (result && result.hours[0].isoTime < currentHourKey()) {
+        void handleEvaluate(undefined, undefined, undefined, false);
+      }
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [handleEvaluate, loading, result]);
 
   /** Aplica um perfil pronto de operação e recalcula na hora. */
   const handleApplyPreset = (preset: OperationPreset) => {
@@ -667,7 +764,7 @@ export default function App() {
         ...zoneData,
         id: `zone-${Date.now()}`,
       };
-      setSensitiveZones((prev) => [created, ...prev].slice(0, 50));
+      setSensitiveZones((prev) => [created, ...prev].slice(0, 500));
       if (activeCloudUid && canManageFields) {
         void upsertCloudSensitiveZone(activeCloudUid, created, activeFarmId).catch(() => {
           showToast('Salvo no aparelho. Erro ao enviar área sensível para a nuvem.');
@@ -848,7 +945,7 @@ export default function App() {
         id: `wo-${Date.now()}`,
         status: 'pendente',
       };
-      setWorkOrders((prev) => [order, ...prev].slice(0, 50));
+      setWorkOrders((prev) => [order, ...prev].slice(0, 500));
       if (activeCloudUid && canManageFields) {
         void upsertCloudWorkOrder(activeCloudUid, order, activeFarmId).catch(() => {});
       }
@@ -893,7 +990,7 @@ export default function App() {
   /** Estoque de defensivos. */
   const handleSaveStockItem = useCallback(
     (item: StockItem) => {
-      setStockItems((prev) => [item, ...prev].slice(0, 50));
+      setStockItems((prev) => [item, ...prev].slice(0, 500));
       if (activeCloudUid && canManageFields) {
         void upsertCloudStockItem(activeCloudUid, item, activeFarmId).catch(() => {});
       }
@@ -937,6 +1034,10 @@ export default function App() {
   /** Envia todos os dados locais atuais para a nuvem (espaço pessoal ou fazenda). */
   const handlePushLocalToCloud = useCallback(async () => {
     if (!activeCloudUid) return;
+    if (!navigator.onLine) {
+      showToast('Sem internet. Tudo fica salvo no aparelho e é enviado quando o sinal voltar.');
+      return;
+    }
     setCloudSyncing(true);
     try {
       await Promise.all([
@@ -950,7 +1051,7 @@ export default function App() {
         ...(canManageFields
           ? stockItems.map((s) => upsertCloudStockItem(activeCloudUid, s, activeFarmId))
           : []),
-        ...applications.slice(0, 50).map((a) => createCloudApplication(activeCloudUid, a, activeFarmId)),
+        ...applications.map((a) => createCloudApplication(activeCloudUid, a, activeFarmId)),
       ]);
       showToast(
         activeFarmLink
@@ -996,7 +1097,59 @@ export default function App() {
   /** Salva comprovante de aplicação no caderno de campo local e na nuvem. */
   const handleSaveApplicationLog = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!result) return;
+    const measuredRaw = [logWind, logHumidity, logTemp].map((v) => v.trim().replace(',', '.'));
+    const measuredCount = measuredRaw.filter(Boolean).length;
+    const [mWind, mHumidity, mTemp] = measuredRaw.map(Number);
+    const isMeasured = measuredCount === 3;
+    if (measuredCount > 0 && !isMeasured) {
+      showToast('Preencha vento, umidade e temperatura, ou deixe os três vazios.');
+      return;
+    }
+    if (
+      isMeasured &&
+      !(mWind >= 0 && mWind <= 150 && mHumidity >= 1 && mHumidity <= 100 && mTemp >= -10 && mTemp <= 60)
+    ) {
+      showToast('Confira os valores medidos de vento, umidade e temperatura.');
+      return;
+    }
+    const nowKey = currentHourKey();
+    const upcoming = (result?.hours ?? []).filter((h) => h.isoTime >= nowKey);
+    const hasForecast = upcoming[0]?.isoTime === nowKey;
+    if (!isMeasured && !hasForecast) {
+      showToast('Sem previsão para agora. Informe o clima medido no local.');
+      return;
+    }
+    const baseHours: HourlyWeather[] = hasForecast
+      ? upcoming
+      : [
+          {
+            isoTime: nowKey,
+            hourLabel: `${nowKey.slice(11, 13)}h`,
+            dayLabel: 'Hoje',
+            shortDate: '',
+            tempC: mTemp,
+            humidityPct: mHumidity,
+            windKmh: mWind,
+            gustKmh: mWind,
+            windDirDeg: 0,
+            rainProbPct: 0,
+            rainMm: 0,
+          },
+        ];
+    const climateHours = isMeasured
+      ? [
+          { ...baseHours[0], tempC: mTemp, humidityPct: mHumidity, windKmh: mWind, gustKmh: mWind },
+          ...baseHours.slice(1),
+        ]
+      : baseHours;
+    const climateNow = evaluateSprayWindows(
+      climateHours,
+      params,
+      activeField,
+      result?.source ?? 'cache',
+      spraySetup.dropletClass,
+    ).current;
+    const climateTag = buildClimateTag(isMeasured, climateNow.isoTime, weatherFetchedAt);
     const product = logProduct.trim();
     if (!product) {
       showToast('Informe o nome do produto aplicado.');
@@ -1042,16 +1195,16 @@ export default function App() {
       product,
       dose: doseRaw,
       operator: logOperator.trim() || 'Não informado',
-      notes: logNotes.trim(),
-      status: result.current.status,
-      windKmh: result.current.windKmh,
-      gustKmh: result.current.gustKmh,
-      windDirDeg: result.current.windDirDeg,
-      humidityPct: result.current.humidityPct,
-      tempC: result.current.tempC,
-      deltaT: result.current.deltaT,
-      rainProbPct: result.current.rainRiskInWindow.maxProbPct,
-      source: result.source,
+      notes: `${climateTag} ${stripClimateTag(logNotes)}`.trim(),
+      status: climateNow.status,
+      windKmh: climateNow.windKmh,
+      gustKmh: climateNow.gustKmh,
+      windDirDeg: climateNow.windDirDeg,
+      humidityPct: climateNow.humidityPct,
+      tempC: climateNow.tempC,
+      deltaT: climateNow.deltaT,
+      rainProbPct: climateNow.rainRiskInWindow.maxProbPct,
+      source: result?.source ?? 'cache',
       nozzle: spraySetup.nozzle,
       dropletClass: spraySetup.dropletClass,
       pressureBar: spraySetup.pressureBar,
@@ -1061,10 +1214,15 @@ export default function App() {
     };
 
     setApplications((prev) => [record, ...prev]);
+    const outboxScope = activeCloudUid ? scopeKey(activeCloudUid, activeFarmId) : loadDataScope();
+    if (outboxScope !== GUEST_SCOPE) addToOutbox(outboxScope, [record]);
     if (activeCloudUid) {
-      void createCloudApplication(activeCloudUid, record, activeFarmId).catch(() => {
-        showToast('Salvo no aparelho. Falha ao sincronizar o registro.');
-      });
+      void createCloudApplication(activeCloudUid, record, activeFarmId)
+        .then(() => removeFromOutbox(outboxScope, record.id))
+        .catch(() => {
+          setApplications((prev) => (prev.some((a) => a.id === record.id) ? prev : [record, ...prev]));
+          showToast('Salvo no aparelho. O envio será tentado de novo.');
+        });
     }
 
     let stockToastNote = '';
@@ -1085,6 +1243,9 @@ export default function App() {
     setLogDose('');
     setLogOperator('');
     setLogNotes('');
+    setLogWind('');
+    setLogHumidity('');
+    setLogTemp('');
     setShowLogModal(false);
     setRecordsTab('caderno');
     showToast(
@@ -1094,6 +1255,7 @@ export default function App() {
 
   const handleDeleteApplication = (id: string) => {
     setApplications((prev) => prev.filter((item) => item.id !== id));
+    removeFromOutbox(activeCloudUid ? scopeKey(activeCloudUid, activeFarmId) : loadDataScope(), id);
     if (activeCloudUid && canDeleteRecords) {
       void deleteCloudApplication(activeCloudUid, id, activeFarmId).catch(() => {});
     }
@@ -2365,7 +2527,6 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowLogModal(true)}
-                    disabled={!result}
                     className="min-h-[42px] px-3.5 rounded-xl bg-[#22C55E] hover:bg-[#4ADE80] disabled:opacity-50 text-[#051208] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
                     <ClipboardCheck className="w-4 h-4" aria-hidden="true" />
@@ -2395,7 +2556,7 @@ export default function App() {
                 onExportCsv={handleExportCsv}
                 onOpenReceipt={(rec) => setReceiptRecord(rec)}
                 onDeleteRecord={handleDeleteApplication}
-                hasResult={Boolean(result)}
+                hasResult
               />
             ) : recordsTab === 'ordens' ? (
               <WorkOrdersSection
@@ -2538,21 +2699,21 @@ export default function App() {
       </footer>
 
       {/* Modal de registro de aplicação no caderno de campo */}
-      {showLogModal && result && (
+      {showLogModal && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="log-modal-title"
         >
-          <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-white/15 bg-[#101813] p-5 sm:p-6 space-y-4">
+          <div className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-white/15 bg-[#101813] p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <h2 id="log-modal-title" className="font-[var(--font-display)] text-lg font-bold text-white">
                   Registrar aplicação feita
                 </h2>
                 <p className="text-xs text-zinc-300">
-                  As condições climáticas de agora serão salvas automaticamente junto ao registro.
+                  Sem medição no local, o registro usa a previsão desta hora e avisa isso no comprovante.
                 </p>
               </div>
               <button
@@ -2566,10 +2727,37 @@ export default function App() {
             </div>
 
             <div className="rounded-xl bg-black/40 border border-white/10 p-3 font-mono text-xs text-zinc-200 tabular-nums">
-              {activeField.name} · Vento {formatPtNumber(result.current.windKmh)} km/h · UR {result.current.humidityPct}% · {formatPtNumber(result.current.tempC)}°C · ΔT {formatPtNumber(result.current.deltaT)}°C
+              {(() => {
+                const hour = result?.hours.find((h) => h.isoTime === currentHourKey());
+                return hour
+                  ? `${activeField.name} · Previsão: vento ${formatPtNumber(hour.windKmh)} km/h · UR ${hour.humidityPct}% · ${formatPtNumber(hour.tempC)}°C · ΔT ${formatPtNumber(hour.deltaT)}°C`
+                  : `${activeField.name} · Sem previsão para agora. Informe o clima medido abaixo.`;
+              })()}
             </div>
 
             <form onSubmit={handleSaveApplicationLog} className="space-y-3">
+              <fieldset>
+                <legend className="block text-xs font-medium text-zinc-300 mb-1">Clima medido no local</legend>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    ['log-wind', 'Vento km/h', logWind, setLogWind],
+                    ['log-humidity', 'Umidade %', logHumidity, setLogHumidity],
+                    ['log-temp', 'Temp. °C', logTemp, setLogTemp],
+                  ] as const).map(([id, label, value, setValue]) => (
+                    <input
+                      key={id}
+                      id={id}
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`${label} medido no local`}
+                      placeholder={label}
+                      value={value}
+                      onChange={(e) => setValue(e.target.value)}
+                      className="w-full min-w-0 min-h-[46px] rounded-xl bg-black/50 border border-white/15 px-3 text-sm text-white placeholder:text-zinc-500 focus:border-[#4ADE80] focus:outline-none"
+                    />
+                  ))}
+                </div>
+              </fieldset>
               <div>
                 <label htmlFor="log-product" className="block text-xs font-medium text-zinc-300 mb-1">
                   Produto aplicado *
@@ -2627,6 +2815,7 @@ export default function App() {
                 <textarea
                   id="log-notes"
                   rows={2}
+                  maxLength={190}
                   placeholder="Ex.: ponta leque 11002, pressão 3 bar, vento constante..."
                   value={logNotes}
                   onChange={(e) => setLogNotes(e.target.value)}

@@ -1,6 +1,6 @@
 import { Printer, X } from 'lucide-react';
 import type { ApplicationRecord } from '../lib/spraying';
-import { DROPLET_CLASS_META, degreesToCardinal, formatBrl, formatDateTimeBr, formatPtNumber } from '../lib/spraying';
+import { DROPLET_CLASS_META, degreesToCardinal, formatBrl, formatDateTimeBr, formatPtNumber, readClimateOrigin } from '../lib/spraying';
 
 interface PrintReceiptModalProps {
   record: ApplicationRecord;
@@ -8,12 +8,7 @@ interface PrintReceiptModalProps {
 }
 
 export function PrintReceiptModal({ record, onClose }: PrintReceiptModalProps) {
-  const sourceLabel =
-    record.source === 'live'
-      ? 'Previsão ao vivo (Open-Meteo)'
-      : record.source === 'cache'
-        ? 'Cache offline salvo'
-        : 'Registro anterior';
+  const climate = readClimateOrigin(record);
 
   const statusLabel =
     record.status === 'IDEAL'
@@ -98,7 +93,7 @@ export function PrintReceiptModal({ record, onClose }: PrintReceiptModalProps) {
           {/* Condições meteorológicas registradas */}
           <div className="space-y-2">
             <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">
-              Condições climáticas no momento ({sourceLabel})
+              Condições climáticas · {climate.label}
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-center">
               <div className="rounded-lg border border-zinc-200 p-2.5">
@@ -107,7 +102,9 @@ export function PrintReceiptModal({ record, onClose }: PrintReceiptModalProps) {
                   {formatPtNumber(record.windKmh)} km/h
                 </div>
                 <div className="text-[11px] text-zinc-600">
-                  {degreesToCardinal(record.windDirDeg)} · raj. {formatPtNumber(record.gustKmh)}
+                  {climate.measured
+                    ? 'medido no local'
+                    : `${degreesToCardinal(record.windDirDeg)} · raj. ${formatPtNumber(record.gustKmh)}`}
                 </div>
               </div>
               <div className="rounded-lg border border-zinc-200 p-2.5">
@@ -131,7 +128,7 @@ export function PrintReceiptModal({ record, onClose }: PrintReceiptModalProps) {
               <div className="rounded-lg border border-zinc-200 p-2.5 col-span-2 sm:col-span-1">
                 <div className="text-[11px] text-zinc-500">Chuva prev.</div>
                 <div className="font-mono text-sm font-bold text-zinc-900 tabular-nums">
-                  {record.rainProbPct}%
+                  {climate.measured ? '—' : `${record.rainProbPct}%`}
                 </div>
               </div>
             </div>
@@ -143,7 +140,7 @@ export function PrintReceiptModal({ record, onClose }: PrintReceiptModalProps) {
               Observações de campo
             </div>
             <p className="text-zinc-800 whitespace-pre-wrap">
-              {record.notes || 'Sem observações adicionais registradas.'}
+              {climate.notes || 'Sem observações adicionais registradas.'}
             </p>
           </div>
 
@@ -158,7 +155,7 @@ export function PrintReceiptModal({ record, onClose }: PrintReceiptModalProps) {
           </div>
 
           <p className="text-[11px] text-zinc-500 text-center pt-1">
-            Registro de apoio à decisão baseado nos dados informados e previsão meteorológica indicada. Siga sempre a bula e verifique as condições no local.
+            Registro de apoio à decisão baseado nos dados informados e na origem do clima indicada acima. Previsão não é medição no talhão. Siga sempre a bula e verifique as condições no local.
           </p>
         </div>
 

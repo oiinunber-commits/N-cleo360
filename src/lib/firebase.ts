@@ -8,12 +8,19 @@ import {
 import {
   doc,
   getDocFromServer,
-  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = initializeFirestore(
+  app,
+  // Guarda leituras e gravações no aparelho: o que for feito sem internet é enviado quando o sinal voltar.
+  { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
+  firebaseConfig.firestoreDatabaseId,
+);
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
