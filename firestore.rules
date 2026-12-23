@@ -1,0 +1,538 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(ownerId) {
+      return isVerifiedUser() && request.auth.uid == ownerId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 16 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCoord(lat, lng) {
+      return lat is number && lat >= -90 && lat <= 90 && lng is number && lng >= -180 && lng <= 180;
+    }
+
+    function isValidPolygon(poly) {
+      return poly is list
+        && poly.size() <= 25
+        && (poly.size() == 0 || (
+          poly[0] is map
+          && poly[0].keys().hasOnly(['lat', 'lng'])
+          && poly[0].lat is number
+          && poly[0].lng is number
+        ));
+    }
+
+    function isValidField(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'name', 'farm', 'lat', 'lng', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'farm', 'lat', 'lng', 'areaHa', 'notes', 'polygon', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == expectedOwnerId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.farm is string && data.farm.size() >= 1 && data.farm.size() <= 80
+        && isValidCoord(data.lat, data.lng)
+        && (!('areaHa' in data) || (data.areaHa is number && data.areaHa >= 0 && data.areaHa <= 100000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && (!('polygon' in data) || isValidPolygon(data.polygon))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSensitiveZone(data, expectedOwnerId) {
+      return data.keys().hasAll(['ownerId', 'name', 'kind', 'lat', 'lng', 'radiusM', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'kind', 'lat', 'lng', 'radiusM', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == expectedOwnerId && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.kind is string && data.kind in ['rio', 'casa', 'apiario', 'lavoura', 'outro']
+        && isValidCoord(data.lat, data.lng)
+        && data.radiusM is number && data.radiusM >= 50 && data.radiusM <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data, expectedOwnerId) {
+      return data.keys().hasAll([
+          'ownerId', 'fieldName', 'farmName', 'lat', 'lng', 'areaHa', 'operation',
+          'product', 'dose', 'operator', 'notes', 'status', 'windKmh', 'gustKmh',
+          'windDirDeg', 'humidityPct', 'tempC', 'deltaT', 'rainProbPct', 'source',
+          'recordedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fieldName', 'farmName', 'lat', 'lng', 'areaHa', 'operation',
+          'product', 'dose', 'operator', 'notes', 'status', 'windKmh', 'gustKmh',
+          'windDirDeg', 'humidityPct', 'tempC', 'deltaT', 'rainProbPct', 'source',
+          'recordedAt', 'nozzle', 'dropletClass', 'pressureBar', 'speedKmh',
+          'costPerHa', 'totalCost', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == expectedOwnerId && data.ownerId == request.auth.uid
+        && data.fieldName is string && data.fieldName.size() >= 1 && data.fieldName.size() <= 80
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 80
+        && isValidCoord(data.lat, data.lng)
+        && data.areaHa is number && data.areaHa >= 0 && data.areaHa <= 100000
+        && data.operation is string && data.operation.size() <= 40
+        && data.product is string && data.product.size() >= 1 && data.product.size() <= 120
+        && data.dose is string && data.dose.size() <= 60
+        && data.operator is string && data.operator.size() <= 80
+        && data.notes is string && data.notes.size() <= 300
+        && data.status is string && data.status in ['IDEAL', 'ATENCAO', 'EVITAR']
+        && data.windKmh is number && data.windKmh >= 0 && data.windKmh <= 250
+        && data.gustKmh is number && data.gustKmh >= 0 && data.gustKmh <= 300
+        && data.windDirDeg is number && data.windDirDeg >= 0 && data.windDirDeg <= 360
+        && data.humidityPct is number && data.humidityPct >= 0 && data.humidityPct <= 100
+        && data.tempC is number && data.tempC >= -20 && data.tempC <= 70
+        && data.deltaT is number && data.deltaT >= 0 && data.deltaT <= 40
+        && data.rainProbPct is number && data.rainProbPct >= 0 && data.rainProbPct <= 100
+        && data.source is string && data.source in ['live', 'cache', 'mock']
+        && data.recordedAt is string && data.recordedAt.size() >= 1 && data.recordedAt.size() <= 40
+        && (!('nozzle' in data) || (data.nozzle is string && data.nozzle.size() <= 60))
+        && (!('dropletClass' in data) || (data.dropletClass is string && data.dropletClass in ['fina', 'media', 'grossa', 'ultra_grossa']))
+        && (!('pressureBar' in data) || (data.pressureBar is number && data.pressureBar >= 0 && data.pressureBar <= 30))
+        && (!('speedKmh' in data) || (data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 60))
+        && (!('costPerHa' in data) || (data.costPerHa is number && data.costPerHa >= 0 && data.costPerHa <= 100000))
+        && (!('totalCost' in data) || (data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 100000000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWorkOrderFields(data) {
+      return data.keys().hasAll([
+          'ownerId', 'fieldName', 'operation', 'product', 'dose',
+          'areaHa', 'assignee', 'scheduledFor', 'notes', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'fieldName', 'operation', 'product', 'dose',
+          'areaHa', 'assignee', 'scheduledFor', 'notes', 'status',
+          'completedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.fieldName is string && data.fieldName.size() >= 1 && data.fieldName.size() <= 80
+        && data.operation is string && data.operation.size() >= 1 && data.operation.size() <= 40
+        && data.product is string && data.product.size() >= 1 && data.product.size() <= 120
+        && data.dose is string && data.dose.size() <= 60
+        && data.areaHa is number && data.areaHa >= 0 && data.areaHa <= 100000
+        && data.assignee is string && data.assignee.size() <= 80
+        && data.scheduledFor is string && data.scheduledFor.size() <= 40
+        && data.notes is string && data.notes.size() <= 300
+        && data.status is string && data.status in ['pendente', 'em_andamento', 'concluida']
+        && (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkOrder(data, expectedOwnerId) {
+      return isValidWorkOrderFields(data)
+        && data.ownerId == expectedOwnerId
+        && data.ownerId == request.auth.uid;
+    }
+
+    function isValidStockItemFields(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'quantity', 'unit', 'minAlert', 'pricePerUnit', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'quantity', 'unit', 'minAlert', 'pricePerUnit', 'formulation', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000
+        && data.unit is string && data.unit in ['L', 'kg']
+        && data.minAlert is number && data.minAlert >= 0 && data.minAlert <= 1000000
+        && data.pricePerUnit is number && data.pricePerUnit >= 0 && data.pricePerUnit <= 100000
+        && (!('formulation' in data) || (data.formulation is string && data.formulation in ['WP', 'SC', 'EC', 'SL', 'ADJ']))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockItem(data, expectedOwnerId) {
+      return isValidStockItemFields(data)
+        && data.ownerId == expectedOwnerId
+        && data.ownerId == request.auth.uid;
+    }
+
+    function farmDoc(farmId) {
+      return get(/databases/$(database)/documents/farms/$(farmId));
+    }
+
+    function isFarmOwnerByDoc(farmId) {
+      return isVerifiedUser() && farmDoc(farmId).data.ownerId == request.auth.uid;
+    }
+
+    function isFarmMember(farmId) {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/farms/$(farmId)/members/$(request.auth.uid));
+    }
+
+    function farmRole(farmId) {
+      return get(/databases/$(database)/documents/farms/$(farmId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function canManageFarmData(farmId) {
+      return isFarmMember(farmId) && farmRole(farmId) in ['dono', 'agronomo'];
+    }
+
+    function isValidFarm(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'inviteCode', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidInviteCode(data.inviteCode)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFarmInvite(data) {
+      return data.keys().hasAll(['farmId', 'ownerId', 'farmName', 'defaultRole', 'createdAt'])
+        && data.keys().hasOnly(['farmId', 'ownerId', 'farmName', 'defaultRole', 'createdAt'])
+        && isValidId(data.farmId)
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 80
+        && data.defaultRole is string && data.defaultRole in ['agronomo', 'operador']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFarmMember(data, farmId, memberUid) {
+      return data.keys().hasAll(['farmId', 'userId', 'displayName', 'email', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['farmId', 'userId', 'displayName', 'email', 'role', 'inviteCode', 'joinedAt'])
+        && data.farmId is string && data.farmId == farmId
+        && data.userId is string && data.userId == memberUid
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.role is string && data.role in ['dono', 'agronomo', 'operador']
+        && (!('inviteCode' in data) || isValidInviteCode(data.inviteCode))
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidUserFarmLink(data, ownerId, farmId) {
+      return data.keys().hasAll(['ownerId', 'farmId', 'farmName', 'role', 'joinedAt'])
+        && data.keys().hasOnly(['ownerId', 'farmId', 'farmName', 'role', 'joinedAt'])
+        && data.ownerId is string && data.ownerId == ownerId && data.ownerId == request.auth.uid
+        && data.farmId is string && data.farmId == farmId
+        && data.farmName is string && data.farmName.size() >= 1 && data.farmName.size() <= 80
+        && data.role is string && data.role in ['dono', 'agronomo', 'operador']
+        && data.joinedAt is timestamp;
+    }
+
+    // --- Dados privados do usuário ---
+    match /users/{ownerId}/fields/{fieldId} {
+      allow get: if isValidId(ownerId) && isValidId(fieldId) && isOwner(ownerId);
+      allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId)
+        && isValidId(fieldId)
+        && isOwner(ownerId)
+        && isValidField(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId)
+        && isValidId(fieldId)
+        && isOwner(ownerId)
+        && isValidField(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'farm', 'lat', 'lng', 'areaHa', 'notes', 'polygon', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isValidId(fieldId) && isOwner(ownerId);
+    }
+
+    match /users/{ownerId}/sensitiveZones/{zoneId} {
+      allow get: if isValidId(ownerId) && isValidId(zoneId) && isOwner(ownerId);
+      allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId)
+        && isValidId(zoneId)
+        && isOwner(ownerId)
+        && isValidSensitiveZone(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId)
+        && isValidId(zoneId)
+        && isOwner(ownerId)
+        && isValidSensitiveZone(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'lat', 'lng', 'radiusM', 'updatedAt']);
+      allow delete: if isValidId(ownerId) && isValidId(zoneId) && isOwner(ownerId);
+    }
+
+    match /users/{ownerId}/applications/{appId} {
+      allow get: if isValidId(ownerId) && isValidId(appId) && isOwner(ownerId);
+      allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId)
+        && isValidId(appId)
+        && isOwner(ownerId)
+        && isValidApplication(incoming(), ownerId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(ownerId) && isValidId(appId) && isOwner(ownerId);
+    }
+
+    match /users/{ownerId}/workOrders/{orderId} {
+      allow get: if isValidId(ownerId) && isValidId(orderId) && isOwner(ownerId);
+      allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId)
+        && isValidId(orderId)
+        && isOwner(ownerId)
+        && isValidWorkOrder(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId)
+        && isValidId(orderId)
+        && isOwner(ownerId)
+        && isValidWorkOrder(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fieldName', 'operation', 'product', 'dose', 'areaHa',
+          'assignee', 'scheduledFor', 'notes', 'status', 'completedAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(ownerId) && isValidId(orderId) && isOwner(ownerId);
+    }
+
+    match /users/{ownerId}/stockItems/{itemId} {
+      allow get: if isValidId(ownerId) && isValidId(itemId) && isOwner(ownerId);
+      allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId)
+        && isValidId(itemId)
+        && isOwner(ownerId)
+        && isValidStockItem(incoming(), ownerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ownerId)
+        && isValidId(itemId)
+        && isOwner(ownerId)
+        && isValidStockItem(incoming(), ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'quantity', 'unit', 'minAlert', 'pricePerUnit', 'formulation', 'updatedAt'
+        ]);
+      allow delete: if isValidId(ownerId) && isValidId(itemId) && isOwner(ownerId);
+    }
+
+    match /users/{ownerId}/farmLinks/{farmId} {
+      allow get: if isValidId(ownerId) && isValidId(farmId) && isOwner(ownerId);
+      allow list: if isOwner(ownerId) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(ownerId)
+        && isValidId(farmId)
+        && isOwner(ownerId)
+        && isValidUserFarmLink(incoming(), ownerId, farmId)
+        && isFarmMember(farmId)
+        && incoming().role == farmRole(farmId)
+        && incoming().joinedAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(ownerId) && isValidId(farmId) && isOwner(ownerId);
+    }
+
+    // --- Convites exatos (sem listagem) ---
+    match /farmInvites/{inviteCode} {
+      allow get: if isValidInviteCode(inviteCode) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidInviteCode(inviteCode)
+        && isVerifiedUser()
+        && isValidFarmInvite(incoming())
+        && isFarmOwnerByDoc(incoming().farmId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidInviteCode(inviteCode)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // --- Fazendas compartilhadas (RBAC: dono / agronomo / operador) ---
+    match /farms/{farmId} {
+      allow get: if isValidId(farmId) && (isFarmMember(farmId) || (isVerifiedUser() && existing().ownerId == request.auth.uid));
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(farmId)
+        && isVerifiedUser()
+        && isValidFarm(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(farmId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid
+        && isValidFarm(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'inviteCode', 'updatedAt']);
+      allow delete: if isValidId(farmId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /farms/{farmId}/members/{memberUid} {
+      allow get: if isValidId(farmId) && isValidId(memberUid) && (isFarmMember(farmId) || (isVerifiedUser() && memberUid == request.auth.uid));
+      allow list: if isValidId(farmId) && isFarmMember(farmId);
+      allow create: if isValidId(farmId)
+        && isValidId(memberUid)
+        && isVerifiedUser()
+        && memberUid == request.auth.uid
+        && isValidFarmMember(incoming(), farmId, memberUid)
+        && incoming().joinedAt == request.time
+        && (
+          (isFarmOwnerByDoc(farmId) && incoming().role == 'dono')
+          || (
+            'inviteCode' in incoming()
+            && exists(/databases/$(database)/documents/farmInvites/$(incoming().inviteCode))
+            && get(/databases/$(database)/documents/farmInvites/$(incoming().inviteCode)).data.farmId == farmId
+            && incoming().role == get(/databases/$(database)/documents/farmInvites/$(incoming().inviteCode)).data.defaultRole
+          )
+        );
+      allow update: if isValidId(farmId)
+        && isValidId(memberUid)
+        && isFarmOwnerByDoc(farmId)
+        && incoming().farmId == existing().farmId
+        && incoming().userId == existing().userId
+        && incoming().joinedAt == existing().joinedAt
+        && incoming().role in ['agronomo', 'operador']
+        && memberUid != request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role']);
+      allow delete: if isValidId(farmId)
+        && isValidId(memberUid)
+        && isVerifiedUser()
+        && (isFarmOwnerByDoc(farmId) || (memberUid == request.auth.uid && existing().role != 'dono'));
+    }
+
+    match /farms/{farmId}/fields/{fieldId} {
+      allow get: if isValidId(farmId) && isValidId(fieldId) && isFarmMember(farmId);
+      allow list: if isValidId(farmId) && isFarmMember(farmId);
+      allow create: if isValidId(farmId)
+        && isValidId(fieldId)
+        && canManageFarmData(farmId)
+        && isValidField(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(farmId)
+        && isValidId(fieldId)
+        && canManageFarmData(farmId)
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80
+        && incoming().farm is string && incoming().farm.size() >= 1 && incoming().farm.size() <= 80
+        && isValidCoord(incoming().lat, incoming().lng)
+        && (!('areaHa' in incoming()) || (incoming().areaHa is number && incoming().areaHa >= 0 && incoming().areaHa <= 100000))
+        && (!('notes' in incoming()) || (incoming().notes is string && incoming().notes.size() <= 240))
+        && (!('polygon' in incoming()) || isValidPolygon(incoming().polygon))
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'farm', 'lat', 'lng', 'areaHa', 'notes', 'polygon', 'updatedAt']);
+      allow delete: if isValidId(farmId) && isValidId(fieldId) && isFarmOwnerByDoc(farmId);
+    }
+
+    match /farms/{farmId}/sensitiveZones/{zoneId} {
+      allow get: if isValidId(farmId) && isValidId(zoneId) && isFarmMember(farmId);
+      allow list: if isValidId(farmId) && isFarmMember(farmId);
+      allow create: if isValidId(farmId)
+        && isValidId(zoneId)
+        && canManageFarmData(farmId)
+        && isValidSensitiveZone(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(farmId)
+        && isValidId(zoneId)
+        && canManageFarmData(farmId)
+        && incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 80
+        && incoming().kind is string && incoming().kind in ['rio', 'casa', 'apiario', 'lavoura', 'outro']
+        && isValidCoord(incoming().lat, incoming().lng)
+        && incoming().radiusM is number && incoming().radiusM >= 50 && incoming().radiusM <= 5000
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'lat', 'lng', 'radiusM', 'updatedAt']);
+      allow delete: if isValidId(farmId) && isValidId(zoneId) && isFarmOwnerByDoc(farmId);
+    }
+
+    match /farms/{farmId}/applications/{appId} {
+      allow get: if isValidId(farmId) && isValidId(appId) && isFarmMember(farmId);
+      allow list: if isValidId(farmId) && isFarmMember(farmId);
+      allow create: if isValidId(farmId)
+        && isValidId(appId)
+        && isFarmMember(farmId)
+        && isValidApplication(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(farmId) && isValidId(appId) && isFarmOwnerByDoc(farmId);
+    }
+
+    match /farms/{farmId}/workOrders/{orderId} {
+      allow get: if isValidId(farmId) && isValidId(orderId) && isFarmMember(farmId);
+      allow list: if isValidId(farmId) && isFarmMember(farmId);
+      allow create: if isValidId(farmId)
+        && isValidId(orderId)
+        && canManageFarmData(farmId)
+        && isValidWorkOrder(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(farmId)
+        && isValidId(orderId)
+        && isValidWorkOrderFields(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isFarmOwnerByDoc(farmId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fieldName', 'operation', 'product', 'dose', 'areaHa',
+              'assignee', 'scheduledFor', 'notes', 'status', 'completedAt', 'updatedAt'
+            ]))
+          || (canManageFarmData(farmId)
+            && existing().status != 'concluida'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fieldName', 'operation', 'product', 'dose', 'areaHa',
+              'assignee', 'scheduledFor', 'notes', 'status', 'completedAt', 'updatedAt'
+            ]))
+          || (isFarmMember(farmId)
+            && existing().status != 'concluida'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'notes', 'updatedAt']))
+        );
+      allow delete: if isValidId(farmId) && isValidId(orderId) && isFarmOwnerByDoc(farmId);
+    }
+
+    match /farms/{farmId}/stockItems/{itemId} {
+      allow get: if isValidId(farmId) && isValidId(itemId) && isFarmMember(farmId);
+      allow list: if isValidId(farmId) && isFarmMember(farmId);
+      allow create: if isValidId(farmId)
+        && isValidId(itemId)
+        && canManageFarmData(farmId)
+        && isValidStockItem(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(farmId)
+        && isValidId(itemId)
+        && isValidStockItemFields(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (canManageFarmData(farmId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'quantity', 'unit', 'minAlert', 'pricePerUnit', 'formulation', 'updatedAt'
+            ]))
+          || (isFarmMember(farmId)
+            && incoming().quantity <= existing().quantity
+            && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']))
+        );
+      allow delete: if isValidId(farmId) && isValidId(itemId) && isFarmOwnerByDoc(farmId);
+    }
+  }
+}

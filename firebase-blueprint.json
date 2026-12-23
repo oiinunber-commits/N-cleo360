@@ -1,0 +1,260 @@
+{
+  "entities": {
+    "Field": {
+      "title": "Field",
+      "description": "Talhão agrícola com coordenadas e contorno opcional.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "farm": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "areaHa": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 240 },
+        "polygon": { "type": "array", "description": "Lista limitada (<= 25 vértices) com {lat, lng}" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "farm", "lat", "lng", "createdAt", "updatedAt"]
+    },
+    "SensitiveZone": {
+      "title": "SensitiveZone",
+      "description": "Área sensível à deriva (rio, casa, apiário ou lavoura vizinha).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "type": "string", "enum": ["rio", "casa", "apiario", "lavoura", "outro"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "radiusM": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "kind", "lat", "lng", "radiusM", "createdAt", "updatedAt"]
+    },
+    "ApplicationRecord": {
+      "title": "ApplicationRecord",
+      "description": "Registro imutável de aplicação no caderno de campo com snapshot climático, calibração e custos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fieldName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "areaHa": { "type": "number" },
+        "operation": { "type": "string", "maxLength": 40 },
+        "product": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dose": { "type": "string", "maxLength": 60 },
+        "operator": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["IDEAL", "ATENCAO", "EVITAR"] },
+        "windKmh": { "type": "number" },
+        "gustKmh": { "type": "number" },
+        "windDirDeg": { "type": "number" },
+        "humidityPct": { "type": "number" },
+        "tempC": { "type": "number" },
+        "deltaT": { "type": "number" },
+        "rainProbPct": { "type": "number" },
+        "source": { "type": "string", "enum": ["live", "cache", "mock"] },
+        "recordedAt": { "type": "string", "maxLength": 40 },
+        "nozzle": { "type": "string", "maxLength": 60 },
+        "dropletClass": { "type": "string", "enum": ["fina", "media", "grossa", "ultra_grossa"] },
+        "pressureBar": { "type": "number" },
+        "speedKmh": { "type": "number" },
+        "costPerHa": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "fieldName",
+        "farmName",
+        "lat",
+        "lng",
+        "areaHa",
+        "operation",
+        "product",
+        "dose",
+        "operator",
+        "notes",
+        "status",
+        "windKmh",
+        "gustKmh",
+        "windDirDeg",
+        "humidityPct",
+        "tempC",
+        "deltaT",
+        "rainProbPct",
+        "source",
+        "recordedAt",
+        "createdAt"
+      ]
+    },
+    "WorkOrder": {
+      "title": "WorkOrder",
+      "description": "Ordem de serviço de pulverização para o tratorista com fluxo de status.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fieldName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "operation": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "product": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dose": { "type": "string", "maxLength": 60 },
+        "areaHa": { "type": "number" },
+        "assignee": { "type": "string", "maxLength": 80 },
+        "scheduledFor": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pendente", "em_andamento", "concluida"] },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "fieldName",
+        "operation",
+        "product",
+        "dose",
+        "areaHa",
+        "assignee",
+        "scheduledFor",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockItem": {
+      "title": "StockItem",
+      "description": "Item do estoque de defensivos com alerta de mínimo e custo unitário.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "enum": ["L", "kg"] },
+        "minAlert": { "type": "number" },
+        "pricePerUnit": { "type": "number" },
+        "formulation": { "type": "string", "enum": ["WP", "SC", "EC", "SL", "ADJ"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "quantity", "unit", "minAlert", "pricePerUnit", "createdAt", "updatedAt"]
+    },
+    "Farm": {
+      "title": "Farm",
+      "description": "Fazenda compartilhada entre dono, agrônomo e operadores.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "inviteCode": { "type": "string", "minLength": 6, "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "inviteCode", "createdAt", "updatedAt"]
+    },
+    "FarmInvite": {
+      "title": "FarmInvite",
+      "description": "Código de convite controlado pelo dono da fazenda para entrada segura de membros.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "defaultRole": { "type": "string", "enum": ["agronomo", "operador"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "ownerId", "farmName", "defaultRole", "createdAt"]
+    },
+    "FarmMember": {
+      "title": "FarmMember",
+      "description": "Vínculo e papel de acesso de um usuário em uma fazenda.",
+      "type": "object",
+      "properties": {
+        "farmId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["dono", "agronomo", "operador"] },
+        "inviteCode": { "type": "string", "maxLength": 16, "pattern": "^[A-Z0-9\\-]+$" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmId", "userId", "displayName", "email", "role", "joinedAt"]
+    },
+    "UserFarmLink": {
+      "title": "UserFarmLink",
+      "description": "Índice privado de fazendas das quais o usuário participa.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["dono", "agronomo", "operador"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "farmId", "farmName", "role", "joinedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{ownerId}/fields/{fieldId}": {
+      "schema": { "$ref": "#/entities/Field" },
+      "description": "Talhões privados do usuário autenticado."
+    },
+    "/users/{ownerId}/sensitiveZones/{zoneId}": {
+      "schema": { "$ref": "#/entities/SensitiveZone" },
+      "description": "Áreas sensíveis privadas do usuário autenticado."
+    },
+    "/users/{ownerId}/applications/{appId}": {
+      "schema": { "$ref": "#/entities/ApplicationRecord" },
+      "description": "Caderno de campo privado do usuário (imutável após criação)."
+    },
+    "/users/{ownerId}/workOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "Ordens de serviço privadas do usuário."
+    },
+    "/users/{ownerId}/stockItems/{itemId}": {
+      "schema": { "$ref": "#/entities/StockItem" },
+      "description": "Estoque de defensivos privado do usuário."
+    },
+    "/users/{ownerId}/farmLinks/{farmId}": {
+      "schema": { "$ref": "#/entities/UserFarmLink" },
+      "description": "Lista privada de fazendas compartilhadas acessíveis pelo usuário."
+    },
+    "/farmInvites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/FarmInvite" },
+      "description": "Convites exatos por código (get apenas, sem listagem)."
+    },
+    "/farms/{farmId}": {
+      "schema": { "$ref": "#/entities/Farm" },
+      "description": "Metadados da fazenda compartilhada."
+    },
+    "/farms/{farmId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/FarmMember" },
+      "description": "Membros e papéis (dono, agronomo, operador)."
+    },
+    "/farms/{farmId}/fields/{fieldId}": {
+      "schema": { "$ref": "#/entities/Field" },
+      "description": "Talhões compartilhados da fazenda."
+    },
+    "/farms/{farmId}/sensitiveZones/{zoneId}": {
+      "schema": { "$ref": "#/entities/SensitiveZone" },
+      "description": "Áreas sensíveis compartilhadas da fazenda."
+    },
+    "/farms/{farmId}/applications/{appId}": {
+      "schema": { "$ref": "#/entities/ApplicationRecord" },
+      "description": "Caderno de campo compartilhado da fazenda (imutável)."
+    },
+    "/farms/{farmId}/workOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/WorkOrder" },
+      "description": "Ordens de serviço compartilhadas da fazenda."
+    },
+    "/farms/{farmId}/stockItems/{itemId}": {
+      "schema": { "$ref": "#/entities/StockItem" },
+      "description": "Estoque de defensivos compartilhado da fazenda."
+    }
+  }
+}

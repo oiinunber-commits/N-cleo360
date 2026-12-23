@@ -1,0 +1,6 @@
+{
+  "name": "Rastro",
+  "description": "Calculadora leve de janelas seguras de pulverização agrícola para Paragominas - PA, com previsão horária, mapa de talhões e resumo pronto para WhatsApp.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": []
+}
