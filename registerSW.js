@@ -1,0 +1,1 @@
+if('serviceWorker' in navigator) {window.addEventListener('load', () => {navigator.serviceWorker.register('/N-cleo360/sw.js', { scope: '/N-cleo360/' })})}
